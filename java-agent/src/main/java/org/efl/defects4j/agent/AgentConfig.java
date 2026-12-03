@@ -8,12 +8,14 @@ import java.util.Properties;
 final class AgentConfig {
     final File mappingFile;
     final File outputDirectory;
-    final boolean debug;
+    final long eventCap;
+    final long byteLimit;
 
-    private AgentConfig(File mappingFile, File outputDirectory, boolean debug) {
-        this.mappingFile = mappingFile;
-        this.outputDirectory = outputDirectory;
-        this.debug = debug;
+    private AgentConfig(Properties p) throws IOException {
+        mappingFile = new File(required(p, "mapping"));
+        outputDirectory = new File(required(p, "output_dir"));
+        eventCap = Long.parseLong(p.getProperty("event_cap", "0").trim());
+        byteLimit = Long.parseLong(p.getProperty("byte_limit", "0").trim());
     }
 
     static AgentConfig load(String path) throws IOException {
@@ -24,10 +26,7 @@ final class AgentConfig {
         try (FileInputStream input = new FileInputStream(path)) {
             properties.load(input);
         }
-        String mapping = required(properties, "mapping");
-        String output = required(properties, "output_dir");
-        boolean debug = Boolean.parseBoolean(properties.getProperty("debug", "false"));
-        return new AgentConfig(new File(mapping), new File(output), debug);
+        return new AgentConfig(properties);
     }
 
     private static String required(Properties properties, String key) throws IOException {

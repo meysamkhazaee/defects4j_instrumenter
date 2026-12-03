@@ -26,12 +26,15 @@ public final class ClassScanner {
 
     public static void main(String[] args) throws Exception {
         if (args.length != 5) {
-            System.err.println("Usage: ClassScanner <bin-dirs-file> <class-filter-file|-> <source-root> <mapping.tsv> <source_map.csv>");
+            System.err.println("Usage: ClassScanner <bin-dirs-file> <class-filter-file|-> <source-roots-file> <mapping.tsv> <source_map.tsv>");
             System.exit(2);
         }
         List<File> roots = readFiles(new File(args[0]));
         Set<String> filter = "-".equals(args[1]) ? Collections.<String>emptySet() : readSet(new File(args[1]));
-        String sourceRoot = args[2].replace('\\', '/').replaceAll("/+$", "");
+        List<String[]> sources = new ArrayList<String[]>();
+        for (String line : Files.readAllLines(new File(args[2]).toPath(), StandardCharsets.UTF_8)) {
+            if (!line.isEmpty()) sources.add(line.split("\t", -1)); // absolute directory, relative name
+        }
         List<Row> rows = new ArrayList<Row>();
         for (File root : roots) {
             if (!root.isDirectory()) {
@@ -40,13 +43,13 @@ public final class ClassScanner {
             Files.walk(root.toPath())
                     .filter(path -> path.toString().endsWith(".class"))
                     .sorted()
-                    .forEach(path -> scan(root.toPath(), path, filter, sourceRoot, rows));
+                    .forEach(path -> scan(root.toPath(), path, filter, sources, rows));
         }
         Collections.sort(rows);
         write(rows, new File(args[3]), new File(args[4]));
     }
 
-    private static void scan(Path root, Path classFile, Set<String> filter, String sourceRoot, List<Row> rows) {
+    private static void scan(Path root, Path classFile, Set<String> filter, List<String[]> sources, List<Row> rows) {
         try (FileInputStream input = new FileInputStream(classFile.toFile())) {
             ClassReader reader = new ClassReader(input);
             final String internalName = reader.getClassName();
@@ -54,14 +57,16 @@ public final class ClassScanner {
             if (!filter.isEmpty() && !matches(filter, dotted)) {
                 return;
             }
-            reader.accept(new ClassVisitor(Opcodes.ASM5) {
+            reader.accept(new ClassVisitor(Opcodes.ASM6) {
                 String sourceFile;
                 @Override public void visitSource(String source, String debug) { sourceFile = source; }
                 @Override public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
                     if ((access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) {
                         return null;
                     }
-                    return new MethodVisitor(Opcodes.ASM5) {
+                    // access and bridge methods carry the class or a foreign line; lambda bodies are real code
+                    if ((access & Opcodes.ACC_SYNTHETIC) != 0 && !name.startsWith("lambda$")) return null;
+                    return new MethodVisitor(Opcodes.ASM6) {
                         final Set<Integer> seen = new HashSet<Integer>();
                         @Override public void visitLineNumber(int line, Label start) {
                             if (line <= 0 || !seen.add(Integer.valueOf(line))) {
@@ -70,7 +75,13 @@ public final class ClassScanner {
                             String packagePath = internalName.contains("/")
                                     ? internalName.substring(0, internalName.lastIndexOf('/') + 1) : "";
                             String source = sourceFile == null ? simpleName(internalName) + ".java" : sourceFile;
-                            String file = sourceRoot.isEmpty() ? packagePath + source : sourceRoot + "/" + packagePath + source;
+                            String file = packagePath + source;
+                            for (String[] candidate : sources) {
+                                if (new File(candidate[0], packagePath + source).isFile()) {
+                                    file = candidate[1].isEmpty() ? file : candidate[1] + "/" + file;
+                                    break;
+                                }
+                            }
                             rows.add(new Row(internalName, name, descriptor, line, file));
                         }
                     };
@@ -97,17 +108,16 @@ public final class ClassScanner {
     }
 
     private static void write(List<Row> rows, File mapping, File sourceMap) throws IOException {
-        mapping.getParentFile().mkdirs();
-        sourceMap.getParentFile().mkdirs();
-        try (BufferedWriter map = writer(mapping); BufferedWriter csv = writer(sourceMap)) {
-            csv.write("predicate,id,file,line,column,function,class,method,descriptor,event_type\n");
+        try (BufferedWriter map = writer(mapping); BufferedWriter table = writer(sourceMap)) {
+            table.write("id\tfile\tline\tcolumn\tfunction\tkind\n");
             int id = 1;
+            Row previous = null;
             for (Row row : rows) {
+                if (previous != null && previous.compareTo(row) == 0) continue; // same class in two output directories
+                previous = row;
                 map.write(id + "\t" + row.className + "\t" + row.method + "\t" + row.descriptor + "\t" + row.line + "\n");
-                csv.write(csv("P" + id) + "," + id + "," + csv(row.file) + "," + row.line + ",0,"
-                        + csv(row.className.replace('/', '.') + "#" + row.method) + ","
-                        + csv(row.className.replace('/', '.')) + "," + csv(row.method) + ","
-                        + csv(row.descriptor) + ",line\n");
+                table.write(id + "\t" + row.file + "\t" + row.line + "\t0\t"
+                        + row.className.replace('/', '.') + "#" + row.method + row.descriptor + "\tline\n");
                 id++;
             }
         }
@@ -115,10 +125,6 @@ public final class ClassScanner {
 
     private static BufferedWriter writer(File file) throws IOException {
         return new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8));
-    }
-
-    private static String csv(String value) {
-        return "\"" + value.replace("\"", "\"\"") + "\"";
     }
 
     private static List<File> readFiles(File file) throws IOException {

@@ -1,0 +1,23 @@
+fld.tsv: fault labels of the 395 Defects4J v1.2 bugs.
+
+Source: https://bitbucket.org/rjust/fault-localization-data , commit
+db9a70bfeaefa3534d580c9feac5c5652c20265e (2021-10-28), directory
+analysis/pipeline-scripts/buggy-lines, files <Project>-<bug>.buggy.lines,
+.candidates and .unrankable.lines. (The project page
+https://fault-localization.cs.washington.edu links to this repository; the
+address github.com/rjust/fault-localization-data did not exist on 2026-12-03.)
+Data set of: S. Pearson et al., "Evaluating and improving fault localization",
+ICSE 2017.
+
+Licence: the upstream repository contains no licence file. Only these label
+facts (file, line) and the one-line source excerpts upstream uses to identify
+the changed lines were copied, converted to one table by
+scripts/vendor_labels.py. The excerpts belong to the respective projects
+(JFreeChart LGPL 2.1; Closure Compiler, Commons Lang, Commons Math, Joda-Time
+Apache 2.0; Mockito MIT). Ask the authors before redistributing beyond research
+use.
+
+Columns: project, bug, kind (line | candidate | unrankable), file, line, value.
+kind=line: value is the text of the changed/deleted line, or FAULT_OF_OMISSION.
+kind=candidate: (file, line) is the labelled line, value is <file>#<line> of one
+candidate. Backslash and tab in value are escaped as \\ and \t.

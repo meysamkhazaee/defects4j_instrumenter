@@ -1,0 +1,38 @@
+{
+ "status": "ok",
+ "reason": "",
+ "fault_kind": "replacement",
+ "label_source": "patch",
+ "fault_point_ids": [
+  5
+ ],
+ "label_mismatches": [],
+ "locations": [
+  {
+   "file": "src/toy/Calc.java",
+   "kind": "replacement",
+   "buggy_lines": [
+    14,
+    14
+   ],
+   "fixed_lines": [
+    14,
+    14
+   ],
+   "lines": [
+    {
+     "line": 14,
+     "rule": "exact",
+     "points": [
+      5
+     ]
+    }
+   ],
+   "points": [
+    5
+   ],
+   "status": "mapped",
+   "index": 0
+  }
+ ]
+}

@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import os
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 from typing import Iterable
@@ -12,6 +13,15 @@ from .progress import ConsoleReporter, LogLevel
 
 class CommandError(RuntimeError):
     pass
+
+
+def kill_tree(process: subprocess.Popen) -> None:
+    """Kill the whole process group of a process started with start_new_session=True."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.communicate() if process.stdout else process.wait()
 
 
 def java_major() -> int | None:
@@ -173,19 +183,18 @@ def run_command(
     if reporter and description:
         reporter.log(LogLevel.DEBUG, description)
         reporter.log(LogLevel.DEBUG, "Command: " + " ".join(command))
+    # own session, so that a timeout reaches every descendant (perl -> ant -> java)
+    process = subprocess.Popen(command, cwd=cwd, env=env, text=True, errors="replace", stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            env=env,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-            check=False,
-        )
+        out, err = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
+        kill_tree(process)
         raise CommandError(f"Command timed out after {timeout}s: {' '.join(command)}") from exc
+    except BaseException:
+        kill_tree(process)
+        raise
+    completed = subprocess.CompletedProcess(command, process.returncode, out, err)
     if check and completed.returncode != 0:
         tail = completed.stderr[-4000:] or completed.stdout[-4000:]
         raise CommandError(

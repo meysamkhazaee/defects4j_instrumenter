@@ -9,7 +9,8 @@ from pathlib import Path
 from . import __version__
 from .commands import configure_java_home, resolve_defects4j
 from .progress import ConsoleReporter, LogLevel
-from .runner import inspect_results, instrument_suite, resolve_bugs
+from .execution import ExecOptions
+from .runner import PROFILES, Options, inspect_results, instrument_suite, profile_bugs, resolve_bugs
 
 
 def _csv_strings(value: str | None) -> set[str] | None:
@@ -74,10 +75,33 @@ def _add_selection(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--bugs", help="Comma-separated bug IDs applied to selected projects")
     parser.add_argument(
         "--profile",
-        choices=("scd4fl-2024",),
-        help="Use the six-project, 395-version Defects4J selection reported by SCD4FL",
+        choices=PROFILES,
+        help="Defects4J v1.2 population (395 bugs, 388 in 3.0.1); both names mean the same",
     )
     parser.add_argument("--include-deprecated", action="store_true")
+
+
+def add_instrument_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--test-selection", choices=("relevant", "all", "trigger"), default="relevant",
+                        help="test classes to run; trigger = the classes that contain a trigger test")
+    parser.add_argument("--instrument-scope", choices=("relevant", "modified", "all"), default="relevant")
+    parser.add_argument("--test-timeout", type=float, default=300.0, help="seconds per test")
+    parser.add_argument("--max-heap", default="4g", help="heap of one test JVM")
+    parser.add_argument("--event-cap", type=int, default=0, help="events per test; 0 = lossless")
+    parser.add_argument("--byte-limit-gb", type=float, default=4.0, help="compressed raw trace bytes per bug (disk guard)")
+    parser.add_argument("--min-free-gb", type=float, default=10.0, help="stop when less disk space is free")
+    parser.add_argument("--jobs", type=int, default=1, help="bugs processed concurrently; 0 = automatic")
+    parser.add_argument("--cache", choices=("reuse", "refresh"), default="reuse")
+    parser.add_argument("--keep-checkouts", action="store_true")
+    parser.add_argument("--keep-raw-traces", action="store_true")
+    parser.add_argument("--rebuild-agent", action="store_true")
+
+
+def options_from(args: argparse.Namespace) -> Options:
+    execution = ExecOptions(timeout=args.test_timeout, max_heap=args.max_heap, event_cap=args.event_cap,
+                            byte_limit=int(args.byte_limit_gb * 2**30), min_free_bytes=int(args.min_free_gb * 2**30))
+    return Options(test_selection=args.test_selection, instrument_scope=args.instrument_scope, execution=execution,
+                   keep_checkouts=args.keep_checkouts, keep_raw_traces=args.keep_raw_traces, cache_mode=args.cache)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -111,19 +135,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_framework(instrument)
     instrument.add_argument("--work", required=True, type=Path)
     _add_selection(instrument)
-    instrument.add_argument("--test-selection", choices=("all", "relevant", "trigger"), default="all")
-    instrument.add_argument("--tests", type=int, help="Limit test methods after trigger-first ordering")
-    instrument.add_argument("--instrument-scope", choices=("relevant", "modified", "all"), default="relevant")
-    instrument.add_argument("--test-timeout", type=float, default=300.0)
-    instrument.add_argument("--validate-fixed", action="store_true", help="Run every selected test on the fixed version too")
-    instrument.add_argument("--jobs", type=int, default=1, help="Bug versions processed concurrently; 0 = conservative auto sizing from CPU/RAM")
-    instrument.add_argument("--cache", choices=("reuse", "refresh"), default="reuse")
-    instrument.add_argument("--refresh-checkouts", action="store_true")
-    instrument.add_argument("--keep-checkouts", action="store_true", default=False)
-    instrument.add_argument("--remove-checkouts", action="store_false", dest="keep_checkouts")
-    instrument.add_argument("--keep-raw-traces", action="store_true", default=False, help="Retain raw per-test binary trace.bin files after building traces.tsv.gz")
-    instrument.add_argument("--asm-jar", type=Path, help="External ASM jar; required for Defects4J 2.x/Java 8")
-    instrument.add_argument("--rebuild-agent", action="store_true")
+    add_instrument_options(instrument)
     _add_ui(instrument)
     return parser
 
@@ -164,31 +176,18 @@ def main(argv: list[str] | None = None) -> int:
             executable,
             projects=projects,
             bug_ids=bugs,
-            include_deprecated=args.include_deprecated or args.profile == "scd4fl-2024",
+            include_deprecated=args.include_deprecated,
             profile=args.profile,
         )
         if args.command == "list":
-            print(json.dumps([{"project": item.project, "bug_id": item.bug_id} for item in refs], indent=2))
+            payload: dict[str, object] = {"count": len(refs), "bugs": [f"{b.project}-{b.bug_id}" for b in refs]}
+            if args.profile:
+                payload["deprecated_in_this_defects4j"] = [f"{b.project}-{b.bug_id}" for b in profile_bugs(executable)[1]]
+            print(json.dumps(payload, indent=2))
             return 0
 
-        instrument_suite(
-            executable,
-            args.work,
-            refs,
-            asm_jar=args.asm_jar,
-            rebuild_agent=args.rebuild_agent,
-            test_selection=args.test_selection,
-            test_limit=args.tests,
-            instrument_scope=args.instrument_scope,
-            test_timeout=args.test_timeout,
-            validate_fixed=args.validate_fixed,
-            cache_mode=args.cache,
-            refresh_checkouts=args.refresh_checkouts,
-            keep_checkouts=args.keep_checkouts,
-            keep_raw_traces=args.keep_raw_traces,
-            jobs=args.jobs,
-            reporter=reporter,
-        )
+        instrument_suite(executable, args.work, refs, options_from(args), jobs=args.jobs,
+                         rebuild_agent=args.rebuild_agent, reporter=reporter)
         return 0
     except (RuntimeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

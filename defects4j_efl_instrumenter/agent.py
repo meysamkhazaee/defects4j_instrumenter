@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import os
-import shutil
+import fcntl
+import hashlib
 import sys
 from pathlib import Path
 
-from .commands import CommandError, java_major, run_command
+from .commands import run_command
 from .models import AgentBuild
 from .progress import ConsoleReporter, LogLevel
 
@@ -14,62 +14,38 @@ def agent_source_root() -> Path:
     return Path(__file__).resolve().parents[1] / "java-agent"
 
 
-def ensure_agent(
-    *,
-    asm_jar: Path | None,
-    reporter: ConsoleReporter,
-    rebuild: bool = False,
-    java_home: Path | None = None,
-) -> AgentBuild:
+def junit_jar(executable: Path) -> Path:
+    jars = sorted((executable.parents[2] / "framework" / "projects" / "lib").glob("junit-4*.jar"))
+    if not jars:
+        raise RuntimeError("no JUnit 4 jar in framework/projects/lib")
+    return jars[0]
+
+
+def source_digest() -> str:
+    """Hash of the code that determines the data: Python package and Java sources."""
+    digest = hashlib.sha256()
+    package = Path(__file__).resolve().parent
     root = agent_source_root()
-    jar = root / "build" / "defects4j-efl-agent.jar"
-    runtime_jar = root / "build" / "defects4j-efl-runtime.jar"
-    mode_file = root / "build" / "build-mode.txt"
-    java_version_file = root / "build" / "build-java-version.txt"
-    current_java = java_major()
-    stale_internal_build = False
-    if mode_file.is_file() and mode_file.read_text(encoding="utf-8").strip() == "jdk-internal":
-        recorded_java: int | None = None
-        if java_version_file.is_file():
-            import re
-
-            match = re.search(
-                r'version "(?:1\.)?([0-9]+)',
-                java_version_file.read_text(encoding="utf-8", errors="replace"),
-            )
-            recorded_java = int(match.group(1)) if match else None
-        stale_internal_build = current_java is None or current_java < 11 or recorded_java != current_java
-    if rebuild or stale_internal_build or not jar.is_file() or not runtime_jar.is_file() or not mode_file.is_file():
-        command = [sys.executable, str(root / "build.py")]
-        if asm_jar:
-            command += ["--asm-jar", str(asm_jar.expanduser().resolve())]
-        if java_home:
-            command += ["--java-home", str(java_home.expanduser().resolve())]
-        run_command(command, cwd=root, reporter=reporter, description="Building Defects4J EFL Java agent")
-    mode = mode_file.read_text(encoding="utf-8").strip()
-    if mode not in {"jdk-internal", "external-asm"}:
-        raise CommandError(f"Unknown Java agent build mode: {mode}")
-    if mode == "jdk-internal" and (current_java is None or current_java < 11):
-        raise CommandError(
-            f"The JDK-internal Java agent requires Java 11 or newer, but active Java is {current_java}."
-        )
-    reporter.log(LogLevel.INFO, f"Defects4J Java agent: {jar} ({mode})")
-    return AgentBuild(jar=jar, mode=mode)
+    for path in [*sorted(package.glob("*.py")), package / "labels" / "fld.tsv",
+                 root / "build.py", *sorted((root / "src").rglob("*.java"))]:
+        digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()
 
 
-def java_tool_options(agent: AgentBuild, properties_file: Path) -> str:
-    values = [*agent.java_options, f"-javaagent:{agent.jar}={properties_file}"]
-    for value in values:
-        if any(ch.isspace() for ch in value):
-            raise CommandError(
-                "Defects4J tracing paths must not contain whitespace because JAVA_TOOL_OPTIONS "
-                f"cannot represent this option safely: {value}"
-            )
-    return " ".join(values)
-
-
-def java_command(agent: AgentBuild) -> list[str]:
-    java = shutil.which("java")
-    if not java:
-        raise CommandError("java was not found in PATH")
-    return [java, *agent.java_options, "-cp", str(agent.jar)]
+def ensure_agent(executable: Path, work: Path, *, reporter: ConsoleReporter, rebuild: bool = False) -> AgentBuild:
+    """Build the agent into the work directory, once per source state."""
+    root = agent_source_root()
+    digest = hashlib.sha256(b"".join(p.read_bytes() for p in [root / "build.py", *sorted((root / "src").rglob("*.java"))]))
+    build = work / "agent" / digest.hexdigest()[:16]
+    build.parent.mkdir(parents=True, exist_ok=True)
+    marker = build / "complete"
+    with (build.parent / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if rebuild or not marker.is_file():
+            run_command([sys.executable, str(root / "build.py"), "--junit-jar", str(junit_jar(executable)),
+                         "--build-dir", str(build)],
+                        cwd=root, reporter=reporter, description="Building Defects4J EFL Java agent")
+            marker.write_text("ok\n")
+    jar = build / "defects4j-efl-agent.jar"
+    reporter.log(LogLevel.INFO, f"Defects4J Java agent: {jar}")
+    return AgentBuild(jar=jar)

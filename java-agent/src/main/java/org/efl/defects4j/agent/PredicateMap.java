@@ -2,57 +2,58 @@ package org.efl.defects4j.agent;
 
 import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
+import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
+/** class -> (method, descriptor, line) -> point id. Every class also gets a dense index. */
 final class PredicateMap {
-    private final Map<String, Integer> values;
+    private final Map<String, Map<String, Integer>> values = new HashMap<String, Map<String, Integer>>();
+    private final Map<String, Integer> classIndex = new HashMap<String, Integer>();
+    private final List<Integer> owners = new ArrayList<Integer>();
 
-    private PredicateMap(Map<String, Integer> values) {
-        this.values = Collections.unmodifiableMap(values);
-    }
+    private PredicateMap() {}
 
     static PredicateMap load(File file) throws IOException {
-        Map<String, Integer> result = new HashMap<String, Integer>();
-        try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+        PredicateMap result = new PredicateMap();
+        result.owners.add(-1);
+        try (BufferedReader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                if (line.isEmpty() || line.charAt(0) == '#') {
-                    continue;
-                }
-                String[] parts = line.split("\\t", 5);
-                if (parts.length != 5) {
-                    throw new IOException("Malformed mapping row: " + line);
-                }
+                if (line.isEmpty() || line.charAt(0) == '#') continue;
+                String[] parts = line.split("\t", 5);
+                if (parts.length != 5) throw new IOException("Malformed mapping row: " + line);
                 int id = Integer.parseInt(parts[0]);
-                String key = key(parts[1], parts[2], parts[3], Integer.parseInt(parts[4]));
-                result.put(key, Integer.valueOf(id));
+                if (id != result.owners.size()) throw new IOException("Point ids must be 1..N in order: " + line);
+                Map<String, Integer> points = result.values.get(parts[1]);
+                if (points == null) {
+                    points = new HashMap<String, Integer>();
+                    result.values.put(parts[1], points);
+                    result.classIndex.put(parts[1], result.classIndex.size());
+                }
+                points.put(parts[2] + parts[3] + "#" + parts[4], id);
+                result.owners.add(result.classIndex.get(parts[1]));
             }
         }
-        return new PredicateMap(result);
+        return result;
     }
 
     Integer find(String className, String methodName, String descriptor, int line) {
-        return values.get(key(className, methodName, descriptor, line));
+        Map<String, Integer> points = values.get(className);
+        return points == null ? null : points.get(methodName + descriptor + "#" + line);
     }
 
-    boolean containsClass(String internalName) {
-        String prefix = internalName + "\u0000";
-        for (String key : values.keySet()) {
-            if (key.startsWith(prefix)) {
-                return true;
-            }
-        }
-        return false;
-    }
+    boolean containsClass(String internalName) { return values.containsKey(internalName); }
+    int indexOf(String internalName) { return classIndex.get(internalName); }
+    int classCount() { return classIndex.size(); }
 
-    private static String key(String className, String methodName, String descriptor, int line) {
-        return className + "\u0000" + methodName + "\u0000" + descriptor + "\u0000" + line;
+    int[] classOfId() {
+        int[] result = new int[owners.size()];
+        for (int i = 0; i < result.length; i++) result[i] = owners.get(i);
+        return result;
     }
 }

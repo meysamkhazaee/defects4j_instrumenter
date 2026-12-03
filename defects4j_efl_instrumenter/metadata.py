@@ -6,12 +6,11 @@ from .commands import export_property, split_lines, split_paths
 from .models import VersionMetadata
 
 
-def collect_metadata(executable: Path, project: str, bug_id: int, buggy: Path, fixed: Path) -> VersionMetadata:
+def collect_metadata(executable: Path, project: str, bug_id: int, buggy: Path) -> VersionMetadata:
     return VersionMetadata(
         project=project,
         bug_id=bug_id,
-        buggy_root=buggy,
-        fixed_root=fixed,
+        root=buggy,
         source_dirs=split_paths(export_property(executable, buggy, "dir.src.classes"), buggy),
         class_dirs=split_paths(export_property(executable, buggy, "dir.bin.classes"), buggy),
         test_source_dirs=split_paths(export_property(executable, buggy, "dir.src.tests"), buggy),

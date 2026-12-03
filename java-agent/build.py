@@ -41,18 +41,19 @@ def load_version() -> str:
                 return p.read_text(encoding="utf-8").strip()
             except Exception:
                 pass
-    return "1.3.5"
+    return "0"
 
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build the Defects4J EFL Java agent")
-    parser.add_argument("--asm-jar", type=Path)
+    parser.add_argument("--junit-jar", type=Path, required=True, help="JUnit 4 jar used to compile the test runner")
+    parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--java-home", type=Path)
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent
-    build = root / "build"
+    build = (args.build_dir or root / "build").resolve()
     source = root / "src" / "main" / "java"
     if build.exists():
         shutil.rmtree(build)
@@ -64,35 +65,19 @@ def main() -> int:
     javac = tool("javac", java_home)
     jar = tool("jar", java_home)
 
-    mode = "jdk-internal"
-    compile_source = source
-    javac_args: list[str] = []
-
-    if args.asm_jar:
-        asm_jar = args.asm_jar.expanduser().resolve()
-        if not asm_jar.is_file():
-            raise SystemExit(f"error: ASM jar not found: {asm_jar}")
-        mode = "external-asm"
-        javac_args = ["-cp", str(asm_jar)]
-        help_text = subprocess.run([javac, "--help"], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False).stdout
-        javac_args += ["--release", "8"] if "--release" in help_text else ["-source", "8", "-target", "8"]
-    else:
-        major = java_major(java)
-        if major is None or major < 11:
-            raise SystemExit(
-                "error: no external ASM jar was provided and the JDK-internal fallback requires Java 11+.\n"
-                "For Defects4J 3.0.1 use JDK 11; for Java 8 use --asm-jar /path/to/asm-9.x.jar."
-            )
-        generated = build / "generated"
-        shutil.copytree(source, generated, dirs_exist_ok=True)
-        for path in generated.rglob("*.java"):
-            text = path.read_text(encoding="utf-8")
-            path.write_text(text.replace("org.objectweb.asm", "jdk.internal.org.objectweb.asm"), encoding="utf-8")
-        compile_source = generated
-        javac_args = [
-            "--add-exports", "java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED",
-            "-source", "11", "-target", "11",
-        ]
+    major = java_major(java)
+    if major != 11:
+        raise SystemExit(f"error: Defects4J 3.0.1 and the agent need JDK 11, found {major}")
+    generated = build / "generated"
+    shutil.copytree(source, generated, dirs_exist_ok=True)
+    for path in generated.rglob("*.java"):
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("org.objectweb.asm", "jdk.internal.org.objectweb.asm"), encoding="utf-8")
+    compile_source = generated
+    javac_args = [
+        "--add-exports", "java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED",
+        "-source", "11", "-target", "11", "-nowarn", "-cp", str(args.junit_jar.resolve()),
+    ]
 
     sources = sorted(str(path) for path in compile_source.rglob("*.java"))
     if not sources:
@@ -100,18 +85,6 @@ def main() -> int:
     subprocess.run([javac, *javac_args, "-d", str(build / "classes"), *sources], check=True)
 
     class_dir = build / "classes"
-    if mode == "external-asm":
-        assert args.asm_jar is not None
-        fat = build / "fat"
-        shutil.copytree(build / "classes", fat, dirs_exist_ok=True)
-        subprocess.run([jar, "xf", str(args.asm_jar.expanduser().resolve())], cwd=fat, check=True)
-        meta = fat / "META-INF"
-        if meta.is_dir():
-            for pattern in ("*.SF", "*.RSA", "*.DSA"):
-                for path in meta.glob(pattern):
-                    path.unlink(missing_ok=True)
-        class_dir = fat
-
     manifest = build / "MANIFEST.MF"
     manifest.write_text(
         "Manifest-Version: 1.0\n"
@@ -127,16 +100,15 @@ def main() -> int:
 
     runtime_jar = build / "defects4j-efl-runtime.jar"
     classes = build / "classes"
-    subprocess.run([
-        jar, "cf", str(runtime_jar),
-        "-C", str(classes), "org/efl/defects4j/agent/TraceRuntime.class",
-        "-C", str(classes), "org/efl/defects4j/agent/TraceRuntime$1.class",
-    ], check=True)
+    runtime = sorted((classes / "org/efl/defects4j/agent").glob("TraceRuntime*.class"))
+    command = [jar, "cf", str(runtime_jar)]
+    for path in runtime:
+        command += ["-C", str(classes), path.relative_to(classes).as_posix()]
+    subprocess.run(command, check=True)
 
-    (build / "build-mode.txt").write_text(mode + "\n", encoding="utf-8")
     version_text = subprocess.run([java, "-version"], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False).stdout.splitlines()
     (build / "build-java-version.txt").write_text((version_text[0] if version_text else "unknown") + "\n", encoding="utf-8")
-    print(f"Built {agent_jar} ({mode})")
+    print(f"Built {agent_jar}")
     return 0
 
 

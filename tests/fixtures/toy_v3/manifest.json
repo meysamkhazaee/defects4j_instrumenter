@@ -1,0 +1,62 @@
+{
+ "format": "efl-dataset-v3",
+ "format_version": 3,
+ "status": "ok",
+ "instrumenter": {
+  "name": "defects4j_instrumenter"
+ },
+ "toolchain": {},
+ "selection": "relevant",
+ "granularity": "bytecode_line_entry",
+ "labels": {
+  "status": "ok"
+ },
+ "completeness": {},
+ "oracle": {},
+ "benchmark": {
+  "name": "toy",
+  "version": "1",
+  "project": "Toy",
+  "bug": "1",
+  "subproject": ""
+ },
+ "counts": {
+  "tests": 7,
+  "included": 5,
+  "fail": 1,
+  "pass": 4,
+  "cc": 1,
+  "unique_traces": 4,
+  "unique_events": 31,
+  "events": 37,
+  "max_len": 19,
+  "points": 23
+ },
+ "traces": {
+  "encoding": "u16le",
+  "zstd_level": 19,
+  "window_log": 27
+ },
+ "files": {
+  "traces.bin.zst": {
+   "sha256": "b4ae71ed351ef27e639afd4d73153422c372b4333e67186c20f01656674ccacf",
+   "bytes": 78,
+   "raw_bytes": 122
+  },
+  "tests.tsv.zst": {
+   "sha256": "98f6101d5ceb94a012e4ca9e3c0db3237a6cc6e8df17da73365e0ecaac6d2b45",
+   "bytes": 215,
+   "raw_bytes": 397
+  },
+  "source_map.tsv.zst": {
+   "sha256": "ad64ccc707599339fd026260d3a70690bf28b7dc85b3eb7a84d9954ee50d7664",
+   "bytes": 263,
+   "raw_bytes": 1631
+  },
+  "fault.json": {
+   "sha256": "c2f0722f5816c1014a43f72f4d9051d4a653696b6c761a03923e0cfdef224c70",
+   "bytes": 481,
+   "raw_bytes": 481
+  }
+ }
+}

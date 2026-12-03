@@ -1,86 +1,65 @@
+"""Defects4J minimised source patches (stored in the fixed -> buggy direction)."""
 from __future__ import annotations
 
 import re
-import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
-def _clean_diff_path(value: str) -> str:
-    value = value.strip().strip('"').split("\t", 1)[0]
-    if value == "/dev/null":
-        return value
-    if value.startswith("a/") or value.startswith("b/") or value.startswith("a\\") or value.startswith("b\\"):
-        value = value[2:]
-    return Path(value).as_posix()
+@dataclass
+class ChangeRun:
+    """One maximal run of changed lines. ``position`` is the buggy line before which fixed lines are inserted."""
+
+    file: str
+    position: int
+    buggy: list[tuple[int, str]] = field(default_factory=list)
+    fixed: list[tuple[int, str]] = field(default_factory=list)
+
+    @property
+    def kind(self) -> str:
+        if not self.buggy:
+            return "insertion"
+        return "replacement" if self.fixed else "deletion"
 
 
-def source_changes(buggy: Path, fixed: Path, *, source_prefix: str = "") -> list[dict[str, Any]]:
-    completed = subprocess.run(
-        ["git", "diff", "--no-index", "--unified=0", "--", str(buggy), str(fixed)],
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
-    )
-    if completed.returncode not in {0, 1}:
-        raise RuntimeError(f"git diff failed: {completed.stderr[-4000:]}")
-
-    changes: list[dict[str, Any]] = []
-    old_file = ""
-    new_file = ""
-    for line in completed.stdout.splitlines():
-        if line.startswith("--- "):
-            old_file = _clean_diff_path(line[4:])
+def parse_patch(path: Path) -> list[ChangeRun]:
+    """Return the changes as seen from the buggy version: ``deletion`` lines exist only in the buggy version."""
+    runs: list[ChangeRun] = []
+    file = ""
+    current: ChangeRun | None = None
+    left = right = old = new = 0
+    for line in path.read_text(encoding="latin-1").split("\n"):
+        line = line.rstrip("\r")
+        if not left and not right:
+            if line.startswith("+++ "):
+                file = re.sub(r"^b/", "", line[4:].split("\t")[0].strip())
+                continue
+            match = _HUNK.match(line)
+            if match:
+                old, new = int(match[1]), int(match[3])
+                left = int(match[2] or 1)
+                right = int(match[4] or 1)
+                # a count of 0 names the line before the change
+                old += match[2] == "0"
+                new += match[4] == "0"
+                current = None
             continue
-        if line.startswith("+++ "):
-            new_file = _clean_diff_path(line[4:])
+        mark, text = line[:1], line[1:]
+        if mark == "\\":
             continue
-        match = _HUNK.match(line)
-        if not match:
-            continue
-        old_start = int(match.group(1))
-        old_count = int(match.group(2) or 1)
-        new_start = int(match.group(3))
-        new_count = int(match.group(4) or 1)
-        if old_count and new_count:
-            kind = "replacement"
-        elif old_count:
-            kind = "deletion"
+        if mark in ("+", "-"):
+            if current is None:
+                current = ChangeRun(file, new)
+                runs.append(current)
+            if mark == "+":
+                current.buggy.append((new, text))
+                new, right = new + 1, right - 1
+            else:
+                current.fixed.append((old, text))
+                old, left = old + 1, left - 1
         else:
-            kind = "insertion"
-        selected = old_file if old_file != "/dev/null" else new_file
-        normalized = selected.replace("\\", "/")
-        relative = None
-        norm_path = Path(selected)
-        for root in (buggy, fixed):
-            try:
-                # Attempt relative_to using resolved paths to handle symlinks and 8.3 names
-                relative = norm_path.resolve().relative_to(root.resolve()).as_posix()
-                break
-            except Exception:
-                pass
-            marker = root.resolve().as_posix().lstrip("/") + "/"
-            candidate = normalized.lstrip("/")
-            position = candidate.find(marker)
-            if position >= 0:
-                relative = candidate[position + len(marker):]
-                break
-        if relative is None:
-            relative = Path(normalized).name
-        if not relative.endswith(".java"):
-            continue
-        selected = "/".join(part for part in (source_prefix.strip("/"), relative.strip("/")) if part)
-        changes.append(
-            {
-                "file": selected,
-                "faulty_lines": list(range(old_start, old_start + old_count)) if old_count else [],
-                "fixed_lines": list(range(new_start, new_start + new_count)) if new_count else [],
-                "change_type": kind,
-                "header": False,
-                "exact_buggy_location": bool(old_count),
-            }
-        )
-    return changes
+            current = None
+            old, new, left, right = old + 1, new + 1, left - 1, right - 1
+    return runs
