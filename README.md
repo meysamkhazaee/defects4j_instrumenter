@@ -115,3 +115,17 @@ tests and run counts come from JUnit (D5), timeouts kill the process group (D6),
 optional cap (D9), empty traces stay (D10), parameterised cases are separate tests (D11); `validate_fixed`,
 the fixed checkout, `--tests`, the external-ASM/Java 8 mode and the v2 outputs were removed, every source directory
 is used for the source map, the cache key is the code hash plus options (D12).
+
+## Known limits
+
+- Traces are lossless by default. A few bugs are enormous: Math-16 (`relevant` = 263 test classes including
+  `FastMathTest`) has 12.1 billion events, longest test 2.38 billion; the dataset is 92 MB on disk but about 24 GB
+  as u16 ids in memory. Math-15, Math-59 and Math-3 have similar test sets. Use `--event-cap` (those tests are then
+  excluded with `trace_cap`) or a streaming consumer.
+- Whole-class execution differs from one JVM per test: on 168 compared tests no status differed, but 95 traces
+  lacked points of lazily initialised caches or static state that an earlier test of the same JVM had set up, and
+  in 1 test (Lang-9 `FastDateFormatTest::testCheckDefaults`) this changed whether a fault location was executed.
+- Some tests are not deterministic (random data, threads, time): event counts of Math-19 and Mockito-1 differed
+  slightly between runs; statuses did not.
+- Mapping cannot place a fault in a compile-time constant, a declaration without code, or a comment-only candidate
+  set; those locations are `unmapped`, recorded with their reason.
