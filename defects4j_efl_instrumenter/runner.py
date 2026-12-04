@@ -100,6 +100,23 @@ def _checkout(executable: Path, bug: BugRef, destination: Path, reporter: Consol
     marker.write_text("ok\n", encoding="utf-8")
 
 
+def _missing_test_classes(meta: VersionMetadata, classes: list[str]) -> list[str]:
+    return [c for c in classes
+            if not any((d / (c.replace(".", "/") + ".class")).is_file() for d in meta.test_class_dirs)]
+
+
+def _ensure_test_classes(executable: Path, meta: VersionMetadata, classes: list[str], reporter: ConsoleReporter) -> None:
+    """`defects4j export -p cp.test` runs the compile target again; in Mockito 12-38 (Ant build.xml) that
+    deletes the compiled tests. Recompile once if a selected test class has no class file; fail otherwise."""
+    if not _missing_test_classes(meta, classes):
+        return
+    reporter.log(LogLevel.INFO, f"[RECOMPILE] {meta.project}-{meta.bug_id}: test classes missing after export")
+    d4j(executable, ["compile", "-w", str(meta.root)], timeout=3600)
+    missing = _missing_test_classes(meta, classes)
+    if missing:
+        raise RuntimeError(f"{len(missing)} selected test classes have no class file, e.g. {missing[:3]}")
+
+
 def _write_lines(path: Path, values: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(f"{value}\n" for value in values), encoding="utf-8")
@@ -222,13 +239,14 @@ def instrument_bug(executable: Path, work: Path, bug: BugRef, agent: AgentBuild,
         _checkout(executable, bug, checkout, reporter)
         lap("checkout_compile")
         meta = collect_metadata(executable, bug.project, bug.bug_id, checkout)
-        mapping, rows = scan_points(meta, agent, options.instrument_scope, scratch)
-        fault = fault_of(executable, meta, agent, rows, scratch)
-        lap("metadata_and_mapping")
         trigger_classes = [t.split("::")[0] for t in meta.tests_trigger_methods]
         classes = {"relevant": meta.tests_relevant_classes, "all": meta.tests_all_classes,
                    "trigger": []}[options.test_selection]
         classes = sorted({*classes, *trigger_classes})
+        _ensure_test_classes(executable, meta, classes, reporter)
+        mapping, rows = scan_points(meta, agent, options.instrument_scope, scratch)
+        fault = fault_of(executable, meta, agent, rows, scratch)
+        lap("metadata_and_mapping")
         width = id_width(len(rows))
         plain = _run_all(meta, agent, classes, scratch, options, bug, reporter)
         lap("plain_run")

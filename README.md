@@ -38,7 +38,9 @@ both lists; `--include-deprecated` tries them anyway. All other projects work th
 
 ## What a run does
 
-1. `defects4j checkout` (buggy version only) and `defects4j compile`.
+1. `defects4j checkout` (buggy version only) and `defects4j compile`. Every selected test class must have a class file; `defects4j export -p cp.test` runs the
+   compile target again, which in Mockito 12-38 (Ant `build.xml`) deletes the compiled tests, so the bug is
+   recompiled once when a test class is missing and fails if one is still missing.
 2. **Points.** `ClassScanner` reads the class files of the instrumented classes and creates one point per
    (class, method, descriptor, source line) that has a line-number entry; ids 1..N in sorted order. Compiler
    generated accessor and bridge methods are skipped (their line numbers point at the class header); lambda bodies
