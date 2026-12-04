@@ -151,7 +151,9 @@ def build_fault(runs: list[ChangeRun], labels: BugLabels | None, index: SourceIn
     changed_seen: set[Key] = set()
     candidates: dict[Key, list[Key]] = {}
     unrankable: set[Key] = set()
+    labelled: dict[Key, str] = {}
     if labels:
+        labelled = {((index.resolve(f) or f), n): t for (f, n), t in labels.changed.items()}
         for (file, line), targets in labels.candidates.items():
             resolved = index.resolve(file) or file
             candidates[(resolved, line)] = [(index.resolve(f) or f, n) for f, n in targets]
@@ -184,9 +186,17 @@ def build_fault(runs: list[ChangeRun], labels: BugLabels | None, index: SourceIn
             changed_seen.add((file, number))
             local = index.text(file, number)
             if local is None or local.rstrip() != text.rstrip():
-                mismatches.append({"type": "patch_line_differs_from_checkout", "file": file, "line": number})
-                stale = True
-                continue
+                # the labels may name the same text at the right line (a wrong hunk header in the patch)
+                moved = [n for (f, n), t in labelled.items() if f == file and t.strip() == text.strip()
+                         and (index.text(file, n) or "").rstrip() == text.rstrip() and (f, n) not in changed_seen]
+                if len(moved) != 1:
+                    mismatches.append({"type": "patch_line_differs_from_checkout", "file": file, "line": number})
+                    stale = True
+                    continue
+                mismatches.append({"type": "patch_line_taken_from_label", "file": file, "patch_line": number,
+                                   "line": moved[0]})
+                number = moved[0]
+                changed_seen.add((file, number))
             has_code |= index.is_code(file, number)
             entry = index.map_line(file, number)
             if not entry["points"] and (file, number) in candidates:
@@ -198,7 +208,8 @@ def build_fault(runs: list[ChangeRun], labels: BugLabels | None, index: SourceIn
             if (file, number) in unrankable:
                 entry["fld_unrankable"] = True
             lines.append(entry)
-        location = {"file": file, "kind": run.kind, "buggy_lines": _span(run.buggy),
+        numbers = [e["line"] for e in lines] or [n for n, _ in run.buggy]
+        location = {"file": file, "kind": run.kind, "buggy_lines": [min(numbers), max(numbers)],
                     "fixed_lines": _span(run.fixed), "lines": lines}
         if stale:
             location.update(status="unavailable", reason="line_mismatch")
@@ -235,6 +246,11 @@ def build_fault(runs: list[ChangeRun], labels: BugLabels | None, index: SourceIn
             location.update(status="unavailable", reason="no_candidate_lines")
         locations.append(_finish(location, True))
     for run in unmatched:
+        if labels:
+            # the manual labels list every omission they consider part of the fault
+            mismatches.append({"type": "insertion_not_labelled", "file": run.file, "line": run.position,
+                               "fixed_lines": _span(run.fixed)})
+            continue
         text = "\n".join(t for _, t in run.fixed)
         code = [t for t in code_mask(text) if t.strip() and not _IMPORT.match(t)
                 and not _STRUCTURAL.match(t) and not t.strip().startswith("*")]
@@ -246,7 +262,7 @@ def build_fault(runs: list[ChangeRun], labels: BugLabels | None, index: SourceIn
 
     if labels:
         ours = changed_seen
-        theirs = {((index.resolve(f) or f), n): t for (f, n), t in labels.changed.items()}
+        theirs = labelled
         for (file, number), text in sorted(theirs.items()):
             if (file, number) not in ours:
                 mismatches.append({"type": "label_line_not_in_patch", "file": file, "line": number})

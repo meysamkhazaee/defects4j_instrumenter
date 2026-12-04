@@ -96,6 +96,19 @@ class PatchTests(unittest.TestCase):
         fault = build_fault(runs, labels, self.index())
         self.assertEqual((fault["status"], fault["fault_point_ids"], len(fault["locations"])), ("ok", [2, 3], 1))
 
+    def test_label_with_same_text_fixes_a_wrong_hunk_header(self):
+        runs = self.parse("--- a/src/p/A.java\n+++ b/src/p/A.java\n@@ -2,1 +2,1 @@\n-        return 0;\n+        return x;\n")
+        fault = build_fault(runs, BugLabels(changed={("p/A.java", 6): "        return x;"}), self.index())
+        self.assertEqual((fault["status"], fault["fault_point_ids"]), ("ok", [3]))
+        self.assertEqual(fault["label_mismatches"][0]["type"], "patch_line_taken_from_label")
+
+    def test_unlabelled_insertion_of_a_labelled_bug_is_not_a_location(self):
+        runs = self.parse("--- a/src/p/A.java\n+++ b/src/p/A.java\n@@ -6,1 +6,1 @@\n-        return 1;\n+        return x;\n"
+                          "@@ -11,1 +10,0 @@\n-        check();\n")
+        fault = build_fault(runs, BugLabels(changed={("p/A.java", 6): "        return x;"}), self.index())
+        self.assertEqual((fault["status"], len(fault["locations"])), ("ok", 1))
+        self.assertEqual(fault["label_mismatches"][0]["type"], "insertion_not_labelled")
+
     def test_stale_line_is_never_shifted(self):
         runs = self.parse("--- a/src/p/A.java\n+++ b/src/p/A.java\n@@ -6,1 +6,1 @@\n-        return 0;\n+        return y;\n")
         fault = build_fault(runs, None, self.index())
