@@ -58,7 +58,8 @@ both lists; `--include-deprecated` tries them anyway. All other projects work th
    - Line -> point mapping, recorded per line: `exact` (points on the line); `statement` (points of the innermost
      statement, loop/if/switch header or field initialiser containing the line, from a javac parse; code of
      anonymous classes and lambdas inside it excluded); `method_entry` (a signature line maps to the first point of
-     that method); `fld_candidate` (a changed line without code, e.g. a closing brace or a field declaration, uses
+     that method); `block_entry` (a line that only opens a block or a switch case, `} else {`, `try {`,
+     `case X:`: the first statement inside it, same method, checked by brace balance); `fld_candidate` (a changed line without code, e.g. a closing brace or a field declaration, uses
      the labelled candidates of that line when there are any); otherwise `unmapped` with a reason
      (`no_code`, `declaration_without_code`, `compile_time_constant_or_no_bytecode`, `class_not_instrumented`).
      No nearest-line guess, never across methods.

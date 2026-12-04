@@ -94,7 +94,8 @@ candidate lines), `no_code` (only blank, comment, brace or import lines; ignored
 Entry of `lines`: `line`, `rule`, `points`, optionally `file` (omission candidates), `range`, `reason`,
 `candidates`, `fld_unrankable`. Rules: `exact` (a point starts on this line), `statement` (a point of the innermost
 statement or condition that contains the line), `method_entry` (line of a method signature: first point of that
-method), `fld_candidate` (a changed line without code for which the label set names candidate lines),
+method), `block_entry` (a line that only opens a block or switch case, such as `} else {` or `case X:`: the first
+statement inside it), `fld_candidate` (a changed line without code for which the label set names candidate lines),
 `unmapped` (with `reason`). Other producers may add rule names; consumers must only use `points` and `status`.
 
 The mapping uses static inputs only: no coverage and no test outcome.

@@ -14,6 +14,8 @@ from .patch import ChangeRun
 
 _STRUCTURAL = re.compile(r"^(?:[{}()\[\];,\s]|\b(?:else|try|finally|do)\b)*$")
 _IMPORT = re.compile(r"^\s*(?:import|package)\b")
+# a line that only opens a block or a switch case: "} else {", "do {", "try {", "finally {", "case X:", "default:"
+_OPENER = re.compile(r"^\s*\}?\s*(?:(?:else|do|try|finally)\s*\{|(?:case\b.*|default\s*):)\s*$")
 
 
 @dataclass(frozen=True)
@@ -97,11 +99,42 @@ class SourceIndex:
         value = self._code[file][line - 1] if line <= len(self._code[file]) else ""
         return bool(value.strip()) and not _IMPORT.match(value) and not _STRUCTURAL.match(value)
 
+    def is_opener(self, file: str, line: int) -> bool:
+        self.lines(file)
+        code = self._code[file]
+        return line <= len(code) and bool(_OPENER.match(code[line - 1]))
+
+    def _block_entry(self, file: str, line: int) -> dict[str, Any]:
+        """First statement of the block or case group that the line opens, inside the same method."""
+        points = self.points.get(file) or {}
+        code = self._code[file]
+        elements = self.elements.get(file, [])
+        methods = [e for e in elements if e.kind in ("method", "init", "lambda") and e.first <= line <= e.body_last]
+        if not points or not methods:
+            return {"line": line, "rule": "unmapped", "reason": "no_statement", "points": []}
+        method = min(methods, key=lambda e: e.body_last - e.first)
+        depth = 0
+        for number in range(line + 1, method.body_last + 1):
+            first = [e for e in elements if e.first == number and e.kind in ("stmt", "local", "header")]
+            if first:
+                last = max(e.last for e in first)
+                ids = sorted({p for n in range(number, last + 1) for p in points.get(n, [])})
+                if not ids:
+                    return {"line": line, "rule": "unmapped", "reason": "compile_time_constant_or_no_bytecode",
+                            "points": []}
+                return {"line": line, "rule": "block_entry", "range": [number, last], "points": ids}
+            depth += code[number - 1].count("{") - code[number - 1].count("}")
+            if depth < 0:  # the block closed before any statement
+                break
+        return {"line": line, "rule": "unmapped", "reason": "empty_block", "points": []}
+
     def map_line(self, file: str, line: int) -> dict[str, Any]:
         """Map one line. Rules: exact, statement, method_entry, unmapped (with reason)."""
         points = self.points.get(file)
         if points and line in points:
             return {"line": line, "rule": "exact", "points": sorted(points[line])}
+        if self.is_opener(file, line):
+            return self._block_entry(file, line)
         if not self.is_code(file, line):
             return {"line": line, "rule": "unmapped", "reason": "no_code", "points": []}
         if not points:
@@ -197,7 +230,7 @@ def build_fault(runs: list[ChangeRun], labels: BugLabels | None, index: SourceIn
                                    "line": moved[0]})
                 number = moved[0]
                 changed_seen.add((file, number))
-            has_code |= index.is_code(file, number)
+            has_code |= index.is_code(file, number) or index.is_opener(file, number)
             entry = index.map_line(file, number)
             if not entry["points"] and (file, number) in candidates:
                 extra = mapped_candidates((file, number))

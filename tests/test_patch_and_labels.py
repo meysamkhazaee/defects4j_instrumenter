@@ -81,6 +81,14 @@ class PatchTests(unittest.TestCase):
         self.assertEqual(rule(13), ("unmapped", []))
         self.assertEqual(rule(14), ("unmapped", []))
 
+    def test_block_entry(self):
+        lines = SOURCE.split("\n")
+        lines[9] = "        } else {"  # line 10 opens a block whose first statement is line 11
+        (self.root / "src/p/A.java").write_text("\n".join(lines))
+        index = self.index()
+        entry = index.map_line("src/p/A.java", 10)
+        self.assertEqual((entry["rule"], entry["points"]), ("block_entry", [4]))
+
     def test_changed_lines(self):
         fault = build_fault(self.parse(PATCH)[:1], None, self.index())
         self.assertEqual((fault["status"], fault["fault_kind"], fault["fault_point_ids"]), ("ok", "replacement", [2]))
