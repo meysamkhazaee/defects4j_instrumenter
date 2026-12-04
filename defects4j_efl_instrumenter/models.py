@@ -17,6 +17,7 @@ class BugRef:
 @dataclass(frozen=True)
 class AgentBuild:
     jar: Path
+    junit: Path | None = None
 
     @property
     def java_options(self) -> list[str]:

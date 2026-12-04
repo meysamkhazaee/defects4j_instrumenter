@@ -150,7 +150,9 @@ def _one_jvm(meta, agent, test_class, directory, options, result, mapping, width
     if only is not None:
         only_file = str(directory / "only.txt")
         Path(only_file).write_text("\n".join(only) + "\n", encoding="utf-8")
-    command += ["-cp", meta.cp_test + os.pathsep + str(agent.jar),
+    # Defects4J runs tests inside Ant, whose JUnit 4.12 is loaded parent-first for every project; do the same
+    junit = [str(agent.junit)] if agent.junit else []
+    command += ["-cp", os.pathsep.join([*junit, meta.cp_test, str(agent.jar)]),
                 "org.efl.defects4j.tools.TestRunner", test_class, str(events), skip_file, only_file]
     plan: list[str] = []
     open_test: tuple[Outcome, int] | None = None

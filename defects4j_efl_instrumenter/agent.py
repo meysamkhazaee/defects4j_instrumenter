@@ -48,4 +48,4 @@ def ensure_agent(executable: Path, work: Path, *, reporter: ConsoleReporter, reb
             marker.write_text("ok\n")
     jar = build / "defects4j-efl-agent.jar"
     reporter.log(LogLevel.INFO, f"Defects4J Java agent: {jar}")
-    return AgentBuild(jar=jar)
+    return AgentBuild(jar=jar, junit=junit_jar(executable))

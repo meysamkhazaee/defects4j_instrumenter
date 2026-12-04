@@ -34,4 +34,4 @@ def make(target: Path):
     meta = VersionMetadata("Toy", 1, work, source_dirs=[work / "src"], class_dirs=[work / "classes"],
                            classes_modified=["toy.Calc"], classes_relevant=["toy.Calc"],
                            cp_test=f"{work}/classes:{work}/test-classes:{jar}")
-    return meta, AgentBuild(build / "defects4j-efl-agent.jar")
+    return meta, AgentBuild(build / "defects4j-efl-agent.jar", jar)
