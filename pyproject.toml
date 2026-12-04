@@ -17,3 +17,6 @@ version = {file = "VERSION"}
 
 [tool.setuptools.packages.find]
 include = ["defects4j_efl_instrumenter*"]
+
+[tool.setuptools.package-data]
+defects4j_efl_instrumenter = ["labels/*"]

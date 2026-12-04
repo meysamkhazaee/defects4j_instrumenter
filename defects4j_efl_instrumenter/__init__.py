@@ -19,7 +19,7 @@ def _load_version() -> str:
         from importlib.metadata import version
         return version("defects4j-efl-instrumenter")
     except Exception:
-        return "1.3.5"
+        return "0"
 
 
 __version__ = _load_version()
